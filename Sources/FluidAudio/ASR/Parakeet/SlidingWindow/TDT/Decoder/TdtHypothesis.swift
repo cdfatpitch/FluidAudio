@@ -7,6 +7,10 @@ struct TdtHypothesis {
     var timestamps: [Int] = []
     var tokenDurations: [Int] = []
     var tokenConfidences: [Float] = []
+    /// Tokens decoded inside a suppressed warmup prefix (not emitted). A
+    /// window whose only tokens were suppressed decoded fine, so it is not a
+    /// whole-window blank (backport of upstream #897's field).
+    var suppressedTokens: [Int] = []
     /// Last non-blank token decoded in this hypothesis.
     /// Used to initialize the decoder for the next chunk, maintaining context across chunk boundaries.
     var lastToken: Int?
