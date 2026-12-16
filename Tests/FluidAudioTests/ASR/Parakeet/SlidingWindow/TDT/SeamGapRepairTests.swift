@@ -34,8 +34,9 @@ final class SeamGapRepairTests: XCTestCase {
     private func splice(
         tokens: [(Int, Int)],
         gap: (Int, Int),
-        lead: ChunkProcessor.TokenWindow,
-        tail: ChunkProcessor.TokenWindow,
+        lead: ChunkProcessor.TokenWindow?,
+        tail: ChunkProcessor.TokenWindow?,
+        windowCutsSpeech: Bool = false,
         vocabulary: [Int: String]? = nil
     ) -> [ChunkProcessor.TokenWindow] {
         let vocab = vocabulary ?? self.vocabulary
@@ -48,6 +49,7 @@ final class SeamGapRepairTests: XCTestCase {
             gapEndFrame: gap.1,
             leadNeighbor: lead,
             tailNeighbor: tail,
+            windowCutsSpeech: windowCutsSpeech,
             spliceSafeTokenIds: ChunkProcessor.spliceSafeTokenIds(vocabulary: vocab),
             vocabulary: vocab
         )
@@ -271,5 +273,82 @@ final class SeamGapRepairTests: XCTestCase {
         let processor = ChunkProcessor(audioSamples: [Float](repeating: 0.0, count: 16000 * 2))
         let threshold = try processor.adaptiveSpeechRmsThresholdForTesting()
         XCTAssertEqual(threshold, ChunkProcessor.speechRmsCeiling)
+    }
+
+    // MARK: - File edges (backport of upstream #1056 and #1250)
+
+    func testLeadingSpanAcceptsFrameZeroAndDedupesTheFirstSurvivingWord() {
+        let result = splice(
+            tokens: [(8, 0), (5, 10), (7, 40)],
+            gap: (0, 40),
+            lead: nil,
+            tail: token(7, 41)
+        )
+        XCTAssertEqual(result.map { $0.token }, [8, 5])
+    }
+
+    func testTrailingSpanKeepsTokensUpToTheEndOfSpeech() {
+        // After the last surviving word there is no right neighbour: every
+        // in-span token, including the one on the span's last frame, splices.
+        let result = splice(
+            tokens: [(3, 98), (5, 110), (7, 140), (4, 149)],
+            gap: (100, 150),
+            lead: token(3, 97),
+            tail: nil
+        )
+        XCTAssertEqual(result.map { $0.token }, [5, 7, 4])
+    }
+
+    func testTrailingWindowThatCutsSpeechDropsItsLastWord() {
+        // "and science|ing": the window stopped mid-word, so the last word
+        // (with its continuation piece) waits for a later probe.
+        let result = splice(
+            tokens: [(5, 110), (7, 140), (6, 142)],
+            gap: (100, 300),
+            lead: token(3, 97),
+            tail: nil,
+            windowCutsSpeech: true
+        )
+        XCTAssertEqual(result.map { $0.token }, [5])
+    }
+
+    func testTrailingPlacementsEndWithTheSpeech() {
+        let placements = ChunkProcessor.trailingGapProbePlacements(
+            gapStartSample: 100_000,
+            speechEndSample: 160_000,
+            windowSamples: 238_080,
+            padSamples: 12_800,
+            retryPadSamples: [3_840, 16_640]
+        )
+        XCTAssertEqual(placements.map { $0.start }, [87_200, 96_160, 83_360])
+        XCTAssertTrue(placements.allSatisfy { $0.start + $0.length == 160_000 && !$0.cutsSpeech })
+    }
+
+    func testLongTrailingSpanAlsoProbesItsLastHalfWindow() {
+        let placements = ChunkProcessor.trailingGapProbePlacements(
+            gapStartSample: 0,
+            speechEndSample: 400_000,
+            windowSamples: 238_080,
+            padSamples: 12_800,
+            retryPadSamples: []
+        )
+        XCTAssertEqual(placements.count, 2)
+        XCTAssertTrue(placements[0].cutsSpeech)
+        XCTAssertEqual(placements[1].start + placements[1].length, 400_000)
+        XCTAssertFalse(placements[1].cutsSpeech)
+    }
+
+    func testInteriorPlacementsFallBackToShortWindows() {
+        let placements = ChunkProcessor.seamGapProbePlacements(
+            gapStartSample: 160_000,
+            gapEndSample: 200_000,
+            windowSamples: 238_080,
+            padSamples: 12_800,
+            retryPadSamples: [3_840]
+        )
+        XCTAssertEqual(placements.count, 4)
+        XCTAssertEqual(placements[2].start, 147_200)
+        XCTAssertEqual(placements[2].length, 65_600)
+        XCTAssertEqual(placements[3].start, 156_160)
     }
 }
