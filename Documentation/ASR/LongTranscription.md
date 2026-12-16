@@ -572,10 +572,14 @@ window:
   at or beyond it.
 - The scan iterates (max 3 rounds) so a partial recovery's residual gap
   gets its own probe; a probed-gap memo prevents re-probing silent pauses
-  and a 32-probe budget (`maxSeamGapRepairs`) bounds pathological inputs
-  (hours of intermittent noise). A half-hour conference recording with
-  applause breaks legitimately probes ~12 gaps, and residual-gap iteration
-  needs headroom beyond that — hence 32.
+  and a probe budget (`maxSeamGapRepairs`: 12 per minute of audio, at
+  least 32) bounds pathological inputs (hours of intermittent noise).
+- Backport branch `speechbee-asr-backport`: the scan also covers the span
+  before the first token and after the last one (ending at the last
+  speech-bearing frame), tries short windows (the gap ±0.8 s, then ±0.24 s
+  and ±1.04 s) after the full-length placements, and splices a probe only
+  when its median token confidence is at least 0.7 (upstream #1056, #1061,
+  #1250).
 - Genuine silence yields no in-gap tokens by construction and is left
   untouched.
 

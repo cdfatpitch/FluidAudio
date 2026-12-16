@@ -1220,8 +1220,6 @@ struct ChunkProcessor {
 
     // MARK: - Seam-gap repair (issue #758)
 
-    /// Probe budget per file — backstop against pathological inputs; sizing
-    /// rationale in "Post-Merge Repair Pass" (LongTranscription.md).
     /// Probe budget — backstop against pathological inputs. Scales with the
     /// audio so the span after the last word, probed last, still gets its
     /// turn on a long dictation (backport of upstream #1061).
