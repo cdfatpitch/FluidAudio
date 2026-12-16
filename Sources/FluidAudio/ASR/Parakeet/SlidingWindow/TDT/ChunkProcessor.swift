@@ -1222,7 +1222,26 @@ struct ChunkProcessor {
 
     /// Probe budget per file — backstop against pathological inputs; sizing
     /// rationale in "Post-Merge Repair Pass" (LongTranscription.md).
-    private var maxSeamGapRepairs: Int { 32 }
+    /// Probe budget — backstop against pathological inputs. Scales with the
+    /// audio so the span after the last word, probed last, still gets its
+    /// turn on a long dictation (backport of upstream #1061).
+    private var maxSeamGapRepairs: Int {
+        let minutes = Double(totalSamples) / Double(ASRConstants.sampleRate) / 60
+        return max(32, Int(minutes * Double(Self.seamGapRepairsPerMinute)))
+    }
+
+    static let seamGapRepairsPerMinute = 12
+
+    /// Lowest median token confidence accepted from a probe. Re-decoding a
+    /// span that holds only noise hallucinates at 0.1–0.5; genuine dropped
+    /// speech decodes at 0.6–1.0 (backport of upstream #1061).
+    static let seamGapMinMedianConfidence: Float = 0.7
+
+    static func isConfidentSplice(_ candidate: [TokenWindow]) -> Bool {
+        guard !candidate.isEmpty else { return false }
+        let sorted = candidate.map { $0.confidence }.sorted()
+        return sorted[sorted.count / 2] >= seamGapMinMedianConfidence
+    }
 
     // Adaptive speech-gate constants. Per-value rationale (dBFS anchors,
     // clamp structure, percentile choice) lives in the constants table under
@@ -1361,10 +1380,16 @@ struct ChunkProcessor {
 
         // A window that stops before the speech can end inside a word
         // ("extra|ordinary"); drop that last word, a later probe hears it.
-        if windowCutsSpeech, let safeIds = spliceSafeTokenIds,
-            let lastWordStart = candidate.lastIndex(where: { safeIds.contains($0.token) })
-        {
-            candidate.removeSubrange(lastWordStart...)
+        if windowCutsSpeech, !candidate.isEmpty {
+            if let safeIds = spliceSafeTokenIds {
+                let lastWordStart = candidate.lastIndex {
+                    safeIds.contains($0.token) && !isPunctuationOnlyPiece($0.token, vocabulary: vocabulary)
+                }
+                candidate.removeSubrange((lastWordStart ?? 0)...)
+            } else {
+                // Without a word guard every piece counts as a word.
+                candidate.removeLast()
+            }
         }
 
         while let leadNeighbor, let first = candidate.first,
@@ -1601,7 +1626,7 @@ struct ChunkProcessor {
                         vocabulary: vocabulary
                     )
 
-                    if !candidate.isEmpty {
+                    if Self.isConfidentSplice(candidate) {
                         recovered = candidate
                         break
                     }

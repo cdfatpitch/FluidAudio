@@ -351,4 +351,29 @@ final class SeamGapRepairTests: XCTestCase {
         XCTAssertEqual(placements[2].length, 65_600)
         XCTAssertEqual(placements[3].start, 156_160)
     }
+
+    func testCutWindowTrimSkipsPunctuationToFindTheLastWord() {
+        // "and science ." cut mid-speech: the closing mark is not a word
+        // start, so the trim drops "science ." rather than only the mark.
+        let result = splice(
+            tokens: [(5, 110), (7, 140), (4, 142)],
+            gap: (100, 300),
+            lead: token(3, 97),
+            tail: nil,
+            windowCutsSpeech: true
+        )
+        XCTAssertEqual(result.map { $0.token }, [5])
+    }
+
+    func testLowConfidenceProbeIsNotSpliced() {
+        let noise: [ChunkProcessor.TokenWindow] = [
+            (token: 5, timestamp: 110, confidence: 0.3, duration: 1),
+            (token: 7, timestamp: 120, confidence: 0.4, duration: 1),
+            (token: 8, timestamp: 130, confidence: 0.9, duration: 1),
+        ]
+        XCTAssertFalse(ChunkProcessor.isConfidentSplice(noise))
+        XCTAssertFalse(ChunkProcessor.isConfidentSplice([]))
+        let speech = noise.map { (token: $0.token, timestamp: $0.timestamp, confidence: Float(0.85), duration: 1) }
+        XCTAssertTrue(ChunkProcessor.isConfidentSplice(speech))
+    }
 }
